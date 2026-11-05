@@ -1,18 +1,19 @@
 #pragma once
 #include <algorithm>
+#include <limits>
 #include <stdexcept>
 #include <utility>
 
 template <typename K, typename V, typename Compare>
-AdaptableHeapPriorityQueue<K,V,Compare>::AdaptableHeapPriorityQueue() : heap_{}, comp_{}, nextId_{1} {}
+AdaptableHeapPriorityQueue<K,V,Compare>::AdaptableHeapPriorityQueue() : heap_{}, retired_{}, comp_{}, nextId_{1} {}
 template <typename K, typename V, typename Compare>
-AdaptableHeapPriorityQueue<K,V,Compare>::AdaptableHeapPriorityQueue(Compare comp) : heap_{}, comp_{std::move(comp)}, nextId_{1} {}
+AdaptableHeapPriorityQueue<K,V,Compare>::AdaptableHeapPriorityQueue(Compare comp) : heap_{}, retired_{}, comp_{std::move(comp)}, nextId_{1} {}
 template <typename K, typename V, typename Compare>
-AdaptableHeapPriorityQueue<K,V,Compare>::~AdaptableHeapPriorityQueue(){ for(auto e:heap_) delete e; }
+AdaptableHeapPriorityQueue<K,V,Compare>::~AdaptableHeapPriorityQueue(){ for(auto e:heap_) delete e; for(auto e:retired_) delete e; }
 template <typename K, typename V, typename Compare>
-AdaptableHeapPriorityQueue<K,V,Compare>::AdaptableHeapPriorityQueue(AdaptableHeapPriorityQueue&& other) noexcept : heap_(std::move(other.heap_)), comp_(std::move(other.comp_)), nextId_(other.nextId_) { for(std::size_t i=0;i<heap_.size();++i) heap_[i]->index=i; other.heap_.clear(); other.nextId_=1; }
+AdaptableHeapPriorityQueue<K,V,Compare>::AdaptableHeapPriorityQueue(AdaptableHeapPriorityQueue&& other) noexcept : heap_(std::move(other.heap_)), retired_(std::move(other.retired_)), comp_(std::move(other.comp_)), nextId_(other.nextId_) { for(std::size_t i=0;i<heap_.size();++i) heap_[i]->index=i; other.heap_.clear(); other.retired_.clear(); other.nextId_=1; }
 template <typename K, typename V, typename Compare>
-AdaptableHeapPriorityQueue<K,V,Compare>& AdaptableHeapPriorityQueue<K,V,Compare>::operator=(AdaptableHeapPriorityQueue&& other) noexcept { if(this==&other)return *this; for(auto e:heap_)delete e; heap_=std::move(other.heap_); comp_=std::move(other.comp_); nextId_=other.nextId_; for(std::size_t i=0;i<heap_.size();++i)heap_[i]->index=i; other.heap_.clear(); other.nextId_=1; return *this; }
+AdaptableHeapPriorityQueue<K,V,Compare>& AdaptableHeapPriorityQueue<K,V,Compare>::operator=(AdaptableHeapPriorityQueue&& other) noexcept { if(this==&other)return *this; for(auto e:heap_)delete e; for(auto e:retired_)delete e; heap_=std::move(other.heap_); retired_=std::move(other.retired_); comp_=std::move(other.comp_); nextId_=other.nextId_; for(std::size_t i=0;i<heap_.size();++i)heap_[i]->index=i; other.heap_.clear(); other.retired_.clear(); other.nextId_=1; return *this; }
 template <typename K, typename V, typename Compare>
 std::size_t AdaptableHeapPriorityQueue<K,V,Compare>::size() const noexcept{return heap_.size();}
 template <typename K, typename V, typename Compare>
@@ -30,26 +31,87 @@ void AdaptableHeapPriorityQueue<K,V,Compare>::bubble(std::size_t i){if(i>0&&less
 template <typename K, typename V, typename Compare>
 void AdaptableHeapPriorityQueue<K,V,Compare>::validateHandle(EntryPtr e) const{if(!e||e->index>=heap_.size()||heap_[e->index]!=e)throw std::invalid_argument("Invalid or stale priority-queue entry handle");}
 template <typename K, typename V, typename Compare>
+void AdaptableHeapPriorityQueue<K,V,Compare>::retire(EntryPtr e) noexcept{
+    // Space was reserved by the caller. The max index makes validateHandle reject this handle.
+    e->index=std::numeric_limits<std::size_t>::max();
+    retired_.push_back(e);
+}
+template <typename K, typename V, typename Compare>
 typename AdaptableHeapPriorityQueue<K,V,Compare>::EntryPtr AdaptableHeapPriorityQueue<K,V,Compare>::insert(const K& key,const V& value){
-    // TODO: allocate, append, assign index/id, then up-heap.
-    (void)key;(void)value;return nullptr;
+    heap_.reserve(heap_.size()+1);
+    EntryPtr e=new Entry{key,value,heap_.size(),nextId_++};
+    heap_.push_back(e);
+    upHeap(e->index);
+    return e;
 }
 template <typename K, typename V, typename Compare>
 const typename AdaptableHeapPriorityQueue<K,V,Compare>::Entry& AdaptableHeapPriorityQueue<K,V,Compare>::min() const{if(empty())throw std::out_of_range("min() on empty priority queue");return *heap_.front();}
 template <typename K, typename V, typename Compare>
-typename AdaptableHeapPriorityQueue<K,V,Compare>::Entry AdaptableHeapPriorityQueue<K,V,Compare>::removeMin(){throw std::logic_error("removeMin not implemented");}
+typename AdaptableHeapPriorityQueue<K,V,Compare>::Entry AdaptableHeapPriorityQueue<K,V,Compare>::removeMin(){
+    if(empty())throw std::logic_error("removeMin() on empty priority queue");
+    Entry result=*heap_.front();
+    remove(heap_.front());
+    return result;
+}
 template <typename K, typename V, typename Compare>
-void AdaptableHeapPriorityQueue<K,V,Compare>::remove(EntryPtr e){(void)e;/* TODO */}
+void AdaptableHeapPriorityQueue<K,V,Compare>::remove(EntryPtr e){
+    validateHandle(e);
+    retired_.reserve(retired_.size()+1);
+    const std::size_t i=e->index;
+    const std::size_t last=heap_.size()-1;
+    if(i!=last)swapEntries(i,last);
+    heap_.pop_back();
+    retire(e);
+    if(i<heap_.size())bubble(i);
+}
 template <typename K, typename V, typename Compare>
-void AdaptableHeapPriorityQueue<K,V,Compare>::replaceKey(EntryPtr e,const K& k){(void)e;(void)k;/* TODO */}
+void AdaptableHeapPriorityQueue<K,V,Compare>::replaceKey(EntryPtr e,const K& k){
+    validateHandle(e);
+    e->key=k;
+    bubble(e->index);
+}
 template <typename K, typename V, typename Compare>
-void AdaptableHeapPriorityQueue<K,V,Compare>::replaceValue(EntryPtr e,const V& v){(void)e;(void)v;/* TODO */}
+void AdaptableHeapPriorityQueue<K,V,Compare>::replaceValue(EntryPtr e,const V& v){
+    validateHandle(e);
+    e->value=v;
+}
 template <typename K, typename V, typename Compare>
-void AdaptableHeapPriorityQueue<K,V,Compare>::buildHeap(std::vector<std::pair<K,V>> entries){(void)entries;/* TODO: bottom-up construction, not repeated insert */}
+void AdaptableHeapPriorityQueue<K,V,Compare>::buildHeap(std::vector<std::pair<K,V>> entries){
+    // Replaces the current contents. Old handles become stale.
+    retired_.reserve(retired_.size()+heap_.size());
+    std::vector<EntryPtr> fresh;
+    fresh.reserve(entries.size());
+    try{
+        for(auto& p:entries)fresh.push_back(new Entry{std::move(p.first),std::move(p.second),fresh.size(),nextId_++});
+    }catch(...){
+        for(auto e:fresh)delete e;
+        throw;
+    }
+    for(auto e:heap_)retire(e);
+    heap_=std::move(fresh);
+    // Down-heap from the last internal node back to the root.
+    for(std::size_t i=heap_.size()/2;i>0;--i)downHeap(i-1);
+}
 template <typename K, typename V, typename Compare>
 bool AdaptableHeapPriorityQueue<K,V,Compare>::validHeap() const noexcept{for(std::size_t i=1;i<heap_.size();++i){std::size_t p=(i-1)/2;if(less(heap_[i],heap_[p])||heap_[i]->index!=i)return false;}return true;}
 template <typename T, typename Compare>
 void heapSort(std::vector<T>& values,Compare comp){
-    // TODO: implement in-place heap sort. Default comparator must produce ascending order.
-    (void)values;(void)comp;
+    // Sink values[i] within the first n items, keeping the largest (per comp) on top.
+    auto sink=[&](std::size_t i,std::size_t n){
+        while(true){
+            std::size_t l=2*i+1;
+            if(l>=n)break;
+            std::size_t r=l+1,c=l;
+            if(r<n&&comp(values[l],values[r]))c=r;
+            if(!comp(values[i],values[c]))break;
+            std::swap(values[i],values[c]);
+            i=c;
+        }
+    };
+    const std::size_t n=values.size();
+    for(std::size_t i=n/2;i>0;--i)sink(i-1,n);
+    for(std::size_t end=n;end>1;--end){
+        std::swap(values[0],values[end-1]);
+        sink(0,end-1);
+    }
 }

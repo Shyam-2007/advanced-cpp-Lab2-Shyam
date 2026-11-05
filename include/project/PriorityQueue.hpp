@@ -29,6 +29,7 @@ public:
     bool validHeap() const noexcept;
 private:
     std::vector<EntryPtr> heap_;
+    std::vector<EntryPtr> retired_; // removed entries, freed by the destructor so stale handles stay safe to check
     Compare comp_;
     std::size_t nextId_;
     bool less(EntryPtr a, EntryPtr b) const;
@@ -37,6 +38,7 @@ private:
     void downHeap(std::size_t index);
     void bubble(std::size_t index);
     void validateHandle(EntryPtr entry) const;
+    void retire(EntryPtr entry) noexcept;
 };
 
 template <typename T, typename Compare = std::less<T>>
