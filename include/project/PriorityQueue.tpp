@@ -38,7 +38,8 @@ void AdaptableHeapPriorityQueue<K,V,Compare>::retire(EntryPtr e) noexcept{
 }
 template <typename K, typename V, typename Compare>
 typename AdaptableHeapPriorityQueue<K,V,Compare>::EntryPtr AdaptableHeapPriorityQueue<K,V,Compare>::insert(const K& key,const V& value){
-    heap_.reserve(heap_.size()+1);
+    // Grow geometrically (double) so push_back below cannot throw, while keeping O(1) amortized growth.
+    if(heap_.size()==heap_.capacity())heap_.reserve(heap_.empty()?1:2*heap_.capacity());
     EntryPtr e=new Entry{key,value,heap_.size(),nextId_++};
     heap_.push_back(e);
     upHeap(e->index);
@@ -56,7 +57,8 @@ typename AdaptableHeapPriorityQueue<K,V,Compare>::Entry AdaptableHeapPriorityQue
 template <typename K, typename V, typename Compare>
 void AdaptableHeapPriorityQueue<K,V,Compare>::remove(EntryPtr e){
     validateHandle(e);
-    retired_.reserve(retired_.size()+1);
+    // Grow geometrically (double) so retire() cannot throw, while keeping O(1) amortized growth.
+    if(retired_.size()==retired_.capacity())retired_.reserve(retired_.empty()?1:2*retired_.capacity());
     const std::size_t i=e->index;
     const std::size_t last=heap_.size()-1;
     if(i!=last)swapEntries(i,last);
